@@ -15,14 +15,12 @@ const env = createEnv();
 const pw = env.setup().match(/密碼：(\S+)/)[1];
 const ids = env.seedDemo();
 const api = (method, p, body, token) => env.dispatch({ method, path: p, body, token });
-const DEMO_PW = process.env.MANUAL_PW || 'demo-pass-123'; // 截圖用範例密碼（密碼欄只顯示圓點）
 const T = api('POST', '/api/auth/login', { email: 'dari25420001@gmail.com', password: pw }).body.token;
 
 // 範例資料：贈品改名＋圖片、現場人員帳號、三張券（可兌換／已使用／已逾期）
 api('PUT', '/api/admin/gifts/' + ids.gift_id, { name: '範例贈品（帆布袋）', is_active: true, low_stock_alert: 5 }, T);
 const img = fs.readFileSync(path.join(OUT, '..', 'gift-sample.jpg')).toString('base64');
 api('POST', '/api/admin/gifts/' + ids.gift_id + '/image', { data_url: 'data:image/jpeg;base64,' + img }, T);
-api('POST', '/api/admin/admin-users', { name: '文創商店', username: 'staff', password: DEMO_PW, role: 'staff' }, T);
 const qs = api('GET', '/api/public/surveys/' + ids.survey_id).body.questions;
 function answers() {
   return qs.filter(q => q.question_type !== 'section').map(q => {
@@ -36,12 +34,12 @@ function issue(dev) {
   const r = api('POST', '/api/public/survey', { surveyId: ids.survey_id, answers: answers(), deviceId: dev, clientSubmitId: 'm-' + dev });
   return r.body.coupon.coupon_code;
 }
-const cOk = issue('dev-ok'), cUsed = issue('dev-used'), cExp = issue('dev-exp');
-api('POST', '/api/redeem', { code: cUsed }, T);
+// 範例券：dev-ok 可兌換；dev-used 已兌換；dev-exp 已逾期；dev-other 屬於別的帳號
+const cOk = issue('dev-ok'), cUsed = issue('dev-used'), cExp = issue('dev-exp'), cOther = issue('dev-other');
+api('POST', '/api/public/coupons/' + cUsed + '/redeem', { deviceId: 'dev-used' });
 env.Store.reset();
 const ce = env.Store.findOne('coupons', x => x.coupon_code === cExp);
-env.Store.update('coupons', ce.id, { expires_at: '2026-01-01T00:00:00Z' });
-env.SpreadsheetApp.flush && env.SpreadsheetApp.flush();
+env.Store.update('coupons', ce.id, { expires_at: new Date(Date.now() - 3600000).toISOString() });
 
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]);
@@ -107,53 +105,48 @@ async function mark(page, items) {
   const page = await ctx.newPage();
   const shot = async (name) => { await page.waitForTimeout(400); await page.screenshot({ path: path.join(OUT, name + '.png') }); console.log('saved', name); };
 
-  // 0. 客人手機上的兌換券
+  const asDevice = async dev => { await page.goto(base + '/index.html'); await page.evaluate(d => { localStorage.clear(); localStorage.setItem('survey_device_id', d); }, dev); };
+  const clear = () => page.evaluate(() => document.querySelectorAll('.mk').forEach(x => x.remove()));
+
+  // 0. 我的兌換券
+  await asDevice('dev-ok');
+  await page.goto(base + '/my-coupons.html');
+  await page.waitForSelector('.coupon-card a.btn', { timeout: 8000 });
+  await page.evaluate(() => document.querySelector('.coupon-card').scrollIntoView({ block: 'start' }));
+  await mark(page, [['.coupon-card a.btn', '1', 'right']]);
+  await shot('0-my-coupons'); await clear();
+
+  // 1. 兌換券
   await page.goto(base + '/coupon.html?code=' + encodeURIComponent(cOk));
-  await page.waitForSelector('#qrBox svg', { timeout: 8000 });
-  await page.evaluate(() => document.getElementById('qrBox').scrollIntoView({ block: 'center' }));
-  await mark(page, [['#qrBox', '', 'right']]);
-  await page.evaluate(() => document.querySelectorAll('.mk').forEach((x, i) => { if (i === 1) x.remove(); }));
-  await shot('0-customer-coupon');
-
-  // 1. 登入
-  await page.goto(base + '/admin/login.html');
-  await page.fill('#e', 'staff'); await page.fill('#p', DEMO_PW);
-  await page.evaluate(() => document.querySelector('#e').scrollIntoView({ block: 'center' }));
-  await mark(page, [['#e', '1', 'right'], ['#p', '2', 'right'], ['#btn', '3', 'right']]);
-  await shot('1-login');
-  await page.evaluate(() => document.querySelectorAll('.mk').forEach(x => x.remove()));
-  await page.click('#btn');
-  await page.waitForURL(/redeem\.html/, { timeout: 8000 });
-
-  // 2. 核銷頁
-  await page.waitForSelector('#scanBtn');
-  await page.evaluate(() => scrollTo(0, 0));
-  await mark(page, [['#scanBtn', '1', 'right'], ['#code', '2', 'left'], ['#lookupBtn', '3', 'right']]);
-  await shot('2-redeem-page');
-  await page.evaluate(() => document.querySelectorAll('.mk').forEach(x => x.remove()));
-
-  // 3. 可兌換
-  await page.fill('#code', cOk); await page.click('#lookupBtn');
-  await page.waitForSelector('#confirmBtn', { timeout: 8000 });
+  await page.waitForSelector('[data-redeem]', { timeout: 8000 });
   await page.waitForTimeout(500);
-  await page.evaluate(() => document.querySelector('#result').scrollIntoView({ block: 'start' }));
-  await mark(page, [['#result .state-block, #result h2, #result .result-state', '1', 'right'], ['#result img', '2', 'right'], ['#confirmBtn', '3', 'right']]);
-  await shot('3-can-redeem');
-  await page.evaluate(() => document.querySelectorAll('.mk').forEach(x => x.remove()));
+  await page.evaluate(() => document.querySelector('.ticket-head .badge').scrollIntoView({ block: 'start' }));
+  await page.evaluate(() => scrollBy(0, -16));
+  await mark(page, [['.ticket-head .badge', '1', 'right'], ['.ticket-gift', '2', 'right'], ['[data-redeem]', '3', 'right']]);
+  await shot('1-coupon'); await clear();
 
-  // 4. 核銷成功
-  await page.click('#confirmBtn');
-  await page.waitForSelector('text=核銷成功', { timeout: 8000 });
-  await page.evaluate(() => document.querySelector('#result').scrollIntoView({ block: 'start' }));
-  await shot('4-success');
+  // 2. 確認視窗
+  await page.click('[data-redeem]');
+  await page.waitForSelector('.redeem-modal .rm-ok');
+  await mark(page, [['.redeem-modal .rm-cancel', '✕', 'right'], ['.redeem-modal .rm-ok', '✓', 'right']]);
+  await page.evaluate(() => { const m = document.querySelectorAll('.mk'); m[0].style.borderColor = '#9aa'; m[1].style.background = '#7d8b86'; });
+  await shot('2-confirm'); await clear();
 
-  // 5. 已使用 / 已逾期 / 查無此券
-  for (const [c, name] of [[cUsed, '5-used'], [cExp, '6-expired'], ['NA-20260101-9999-ZZZZ', '7-notfound']]) {
-    await page.evaluate(() => { document.getElementById('result').innerHTML = ''; });
-    await page.fill('#code', c); await page.click('#lookupBtn');
-    await page.waitForFunction(() => document.getElementById('result').innerText.trim().length > 0, null, { timeout: 8000 });
+  // 3. 兌換成功
+  await page.click('.redeem-modal .rm-ok');
+  await page.waitForSelector('.rm-success', { timeout: 8000 });
+  await page.waitForTimeout(300);
+  await shot('3-success');
+  await page.click('.rm-success .rm-cancel');
+
+  // 4. 已兌換 / 已逾期 / 非本人帳號
+  for (const [dev, c, name, sel] of [['dev-used', cUsed, '4-used', '.redeem-done'], ['dev-exp', cExp, '5-expired', '.redeem-done'], ['dev-ok', cOther, '6-not-owner', '.redeem-box']]) {
+    await asDevice(dev);
+    await page.goto(base + '/coupon.html?code=' + encodeURIComponent(c));
+    await page.waitForSelector(sel, { timeout: 8000 });
     await page.waitForTimeout(400);
-    await page.evaluate(() => document.querySelector('#result').scrollIntoView({ block: 'start' }));
+    await page.evaluate(() => document.querySelector('.ticket-head .badge').scrollIntoView({ block: 'start' }));
+    await page.evaluate(() => scrollBy(0, -16));
     await shot(name);
   }
   await browser.close(); server.close();
