@@ -11,12 +11,14 @@
  * 版本：見 CODE_VERSION。原始碼來源：GitHub dari-design-web/survey-backend /v2/gas/
  */
 
-var CODE_VERSION = '3.4.1';
+var CODE_VERSION = '3.5.0';
 var GITHUB_RAW_BASE = 'https://raw.githubusercontent.com/dari-design-web/survey-backend/main/v2/gas/';
 var TZ = 'Asia/Taipei';
 var JWT_TTL_HOURS = 8;
 var ROLES_ALL = ['super', 'admin', 'staff'];
 var ROLES_MGR = ['super', 'admin'];
+/** 忘記密碼：驗證碼固定寄到此信箱，並重設此信箱對應的管理者帳號密碼 */
+var RESET_EMAIL = 'dari25420001@gmail.com';
 
 // ============================================================
 // 資料表結構（n=數字、s=文字、j=JSON）
@@ -505,7 +507,7 @@ function issueCoupon(userId, s, responseId) {
     coupon_code: code, survey_id: s.id, response_id: responseId, user_id: userId,
     gift_id: g ? g.id : null, gift_name: g ? g.name : null, qr_code_value: code,
     status: 'issued', issued_at: now.toISOString(),
-    expires_at: new Date(now.getTime() + couponValidHours(s) * 3600000).toISOString(),
+    expires_at: couponExpiry(s, now).toISOString(),
     redeemed_at: null, redeemed_by: null, voided_at: null, voided_by: null
   });
   Store.insert('redemption_logs', {
@@ -516,11 +518,17 @@ function issueCoupon(userId, s, responseId) {
   return c;
 }
 
-/** 兌換期限（小時）。預設 24 小時；逾時未兌換即取消，預留自動回到可發庫存 */
-function couponValidHours(s) {
-  if (s.coupon_valid_hours) return s.coupon_valid_hours;
-  if (s.coupon_valid_days) return s.coupon_valid_days * 24;
-  return 24;
+/** 兌換期限（天）：預設 30 天 */
+function couponValidDays(s) {
+  var d = Number(s && s.coupon_valid_days);
+  return d >= 1 ? Math.min(365, Math.floor(d)) : 30;
+}
+
+/** 到期時間：領券日（台灣日期）加 N 天的 23:59:59（台灣時間）。例：12/1 領、30 天 → 12/31 23:59:59 */
+function couponExpiry(s, now) {
+  var p = tpeDate(now || new Date()).split('-');
+  var midnight = Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]), -8, 0, 0);
+  return new Date(midnight + (couponValidDays(s) + 1) * 86400000 - 1000);
 }
 
 function markExpired(c) {
@@ -536,25 +544,25 @@ function markExpired(c) {
   return false;
 }
 
-function redeemCoupon(code, adminId) {
+function redeemCoupon(code, adminId, note) {
   code = str(code).trim();
   var c = Store.findOne('coupons', function (x) { return x.coupon_code === code; });
   if (!c) return { ok: false, status: 'invalid', message: '無效兌換券：查無此編號。' };
   if (markExpired(c)) return { ok: false, status: 'expired', message: '此券已逾期。', coupon: c };
-  if (c.status === 'redeemed') return { ok: false, status: 'already_redeemed', message: '此券已於 ' + c.redeemed_at + ' 使用過。', coupon: c };
+  if (c.status === 'redeemed') return { ok: false, status: 'already_redeemed', message: '此券已於 ' + fmtTpe(c.redeemed_at).slice(0, 16) + ' 兌換過。', coupon: c };
   if (c.status === 'expired') return { ok: false, status: 'expired', message: '此券已逾期。', coupon: c };
   if (c.status === 'voided') return { ok: false, status: 'voided', message: '此券已被作廢。', coupon: c };
   if (c.status !== 'issued') return { ok: false, status: 'invalid', message: '此券狀態異常。', coupon: c };
   // 先寫出庫紀錄（每張券最多一筆），再改券狀態。中途失敗時只會「少算可發」，不會超發；
   // 重試時不會重複出庫，未完成者由每日對帳處理。
-  if (c.gift_id && couponStockNet(c.id) === 0) addStockLog(c.gift_id, 'redeem', -1, c.id, adminId, '核銷 ' + c.coupon_code);
+  if (c.gift_id && couponStockNet(c.id) === 0) addStockLog(c.gift_id, 'redeem', -1, c.id, adminId, '兌換 ' + c.coupon_code);
   var updated = Store.update('coupons', c.id, { status: 'redeemed', redeemed_at: nowIso(), redeemed_by: adminId });
   if (c.gift_id) refreshGiftSnapshot(c.gift_id);
   Store.insert('redemption_logs', {
     coupon_id: c.id, user_id: c.user_id, action: 'redeem', status_before: 'issued', status_after: 'redeemed',
-    admin_user_id: adminId, note: '工作人員核銷', created_at: nowIso()
+    admin_user_id: adminId, note: note || '工作人員核銷', created_at: nowIso()
   });
-  return { ok: true, status: 'redeemed', message: '核銷成功！', coupon: updated };
+  return { ok: true, status: 'redeemed', message: '兌換成功！', coupon: updated };
 }
 
 /** 某張券在庫存紀錄中的淨出庫數（核銷 −1、對帳回補 +1） */
@@ -652,8 +660,25 @@ function apiGetCoupon(ctx, m) {
   var out = {};
   for (var k in c) out[k] = c[k];
   out.status = displayStatus(c);
+  var u = resolveUser(ctx, ctx.query.deviceId, false);
+  out.owned = !!u && u.id === c.user_id;
   delete out.user_id; delete out.redeemed_by; delete out.voided_by;
   return { coupon: out, survey: s ? publicSurvey(s) : null };
+}
+
+/** 客人頁面「點我兌換」：只有領券的帳號（或裝置）本人可以按，由現場人員在客人手機上按下 */
+function apiSelfRedeem(ctx, m) {
+  var code = decodeURIComponent(m[1]);
+  var c = Store.findOne('coupons', function (x) { return x.coupon_code === code; });
+  if (!c) fail(404, '查無此兌換券');
+  var u = resolveUser(ctx, (ctx.body || {}).deviceId, false);
+  if (!u) fail(403, '請先以 Google 帳號授權，再開啟兌換券');
+  if (u.id !== c.user_id) fail(403, '這張兌換券不屬於目前授權的帳號，請用領券時的 Google 帳號開啟');
+  var r = redeemCoupon(code, null, '客人頁面「點我兌換」');
+  var out = {};
+  if (r.coupon) { for (var k in r.coupon) out[k] = r.coupon[k]; out.status = displayStatus(r.coupon); out.owned = true;
+    delete out.user_id; delete out.redeemed_by; delete out.voided_by; }
+  return { ok: r.ok, status: r.status, message: r.message, coupon: r.coupon ? out : null };
 }
 
 // ============================================================
@@ -1007,6 +1032,71 @@ function findAdminByLogin(ident) {
   });
 }
 
+/** 管理者自行修改密碼（需輸入目前密碼） */
+function apiChangePassword(ctx) {
+  var b = ctx.body || {};
+  var u = Store.get('admin_users', ctx.user.id);
+  if (!u || !verifyPassword(str(b.old_password), u.password_hash)) fail(400, '目前密碼不正確');
+  checkPasswordStrength(b.new_password);
+  Store.update('admin_users', u.id, { password_hash: hashPassword(str(b.new_password)) });
+  audit(ctx, 'change_password', 'admin_user', u.id);
+  return { ok: true, message: '密碼已更新' };
+}
+
+function maskEmail(e) {
+  var p = str(e).split('@');
+  return p.length === 2 ? p[0].slice(0, 2) + '****@' + p[1] : '';
+}
+
+/** 忘記密碼：產生 6 位數驗證碼（10 分鐘有效）寄到 RESET_EMAIL */
+function apiForgotPassword(ctx) {
+  var admin = findAdminByLogin(RESET_EMAIL);
+  if (!admin || !admin.is_active) fail(400, '找不到可重設的管理者帳號，請聯絡系統維護人員');
+  var cache = CacheService.getScriptCache();
+  var prev = cache.get('pwreset');
+  if (prev) {
+    try { if (Date.now() - JSON.parse(prev).sent < 60000) fail(429, '驗證碼剛寄出，請 1 分鐘後再重新寄送'); }
+    catch (e) { if (e instanceof HttpError) throw e; }
+  }
+  var dayKey = 'pwreset_n:' + tpeDate();
+  var n = Number(cache.get(dayKey) || 0);
+  if (n >= 10) fail(429, '今天寄送次數已達上限，請明天再試');
+  var code = ('000000' + (parseInt(Utilities.getUuid().replace(/-/g, '').slice(0, 12), 16) % 1000000)).slice(-6);
+  cache.put('pwreset', JSON.stringify({ h: sha256Hex('pwreset|' + code), sent: Date.now(), tries: 0 }), 600);
+  cache.put(dayKey, String(n + 1), 86400);
+  MailApp.sendEmail({
+    to: RESET_EMAIL,
+    subject: '【服務問卷管理】重設密碼驗證碼 ' + code,
+    body: '您好：\n\n有人在「服務問卷管理」後台申請重設管理者密碼。\n\n驗證碼：' + code + '\n\n請在 10 分鐘內回到登入頁輸入此驗證碼並設定新密碼。\n如果不是您本人申請，請忽略這封信，密碼不會變更。'
+  });
+  audit(ctx, 'forgot_password', 'admin_user', admin.id);
+  return { ok: true, message: '驗證碼已寄到 ' + maskEmail(RESET_EMAIL) + '，10 分鐘內有效。' };
+}
+
+/** 以驗證碼設定新密碼：錯 5 次作廢 */
+function apiResetPassword(ctx) {
+  var b = ctx.body || {};
+  var cache = CacheService.getScriptCache();
+  var raw = cache.get('pwreset');
+  if (!raw) fail(400, '驗證碼已失效，請重新寄送');
+  var rec = JSON.parse(raw);
+  if (rec.tries >= 5) { cache.remove('pwreset'); fail(429, '驗證碼錯誤次數過多，請重新寄送'); }
+  if (sha256Hex('pwreset|' + str(b.code).trim()) !== rec.h) {
+    rec.tries++;
+    cache.put('pwreset', JSON.stringify(rec), 600);
+    fail(400, '驗證碼錯誤（還可再試 ' + (5 - rec.tries) + ' 次）');
+  }
+  checkPasswordStrength(b.password);
+  var admin = findAdminByLogin(RESET_EMAIL);
+  if (!admin || !admin.is_active) fail(400, '找不到可重設的管理者帳號');
+  Store.update('admin_users', admin.id, { password_hash: hashPassword(str(b.password)) });
+  cache.remove('pwreset');
+  cache.remove('loginfail:' + str(admin.email).toLowerCase());
+  if (admin.username) cache.remove('loginfail:' + str(admin.username).toLowerCase());
+  audit(ctx, 'reset_password', 'admin_user', admin.id);
+  return { ok: true, message: '密碼已重設，請用新密碼登入。', login: admin.username || admin.email };
+}
+
 // ============================================================
 // 後台：問卷與題目
 // ============================================================
@@ -1022,8 +1112,8 @@ function surveyPayload(b) {
     start_date: b.start_date || null, end_date: b.end_date || null,
     is_active: bool01(b.is_active), generate_coupon: bool01(b.generate_coupon),
     gift_id: giftId,
-    coupon_valid_hours: Math.max(1, Math.min(24 * 365, parseInt(b.coupon_valid_hours, 10) || 24)),
-    coupon_valid_days: null,
+    coupon_valid_days: Math.max(1, Math.min(365, parseInt(b.coupon_valid_days, 10) || 30)),
+    coupon_valid_hours: null,
     redemption_interval_days: Math.max(0, isNaN(parseInt(b.redemption_interval_days, 10)) ? 30 : parseInt(b.redemption_interval_days, 10)),
     redemption_location: b.redemption_location || null,
     coupon_title: b.coupon_title || '贈品兌換券',
@@ -2015,9 +2105,9 @@ function seedDemo() {
     title: '民眾滿意度調查問卷',
     description: '親愛的民眾您好：\n感謝您撥冗填寫本問卷。為持續提升本場域之服務品質、環境設施、動線指引與整體使用體驗，誠摯邀請您提供寶貴意見。\n\n本問卷約需 3 分鐘完成，填答內容僅作為服務改善、營運分析及統計研究使用，不會作為其他用途。相關資料將依個人資料保護法及相關規定妥善處理。\n\n完成問卷後，系統將產生贈品兌換券，請依兌換券說明至指定地點兌換。',
     location_name: '林口國家檔案館附屬服務設施', start_date: null, end_date: null, is_active: 1, generate_coupon: 1,
-    gift_id: g.id, coupon_valid_hours: 24, redemption_interval_days: 30, redemption_location: '服務台（營業時間 09:00-17:00）',
+    gift_id: g.id, coupon_valid_days: 30, redemption_interval_days: 30, redemption_location: '服務台（營業時間 09:00-17:00）',
     coupon_title: '民眾滿意度調查贈品兌換券', coupon_subtitle: '感謝您完成滿意度調查', coupon_code_prefix: 'NA',
-    thank_you_message: '感謝您完成本次滿意度調查！\n您的意見將作為我們持續改善服務品質、環境設施與整體體驗的重要參考。\n請於 24 小時內出示下方兌換券 QR Code 至指定地點兌換贈品，逾時將自動取消。',
+    thank_you_message: '感謝您完成本次滿意度調查！\n您的意見將作為我們持續改善服務品質、環境設施與整體體驗的重要參考。\n請於兌換期限內至兌換地點，出示下方兌換券，由服務人員按「點我兌換」。',
     next_action_label: '', next_action_url: '', next_action_hint: '', created_at: nowIso(), updated_at: nowIso()
   });
   var R = ['非常願意', '願意', '普通', '不太願意', '完全不願意'];
@@ -2067,6 +2157,7 @@ var ROUTES = [
   ['GET', /^\/api\/public\/surveys$/, apiListSurveys, null, false, true],
   ['GET', /^\/api\/public\/surveys\/(\d+)$/, apiGetSurvey, null, false, true],
   ['GET', /^\/api\/public\/coupons\/([^/]+)$/, apiGetCoupon, null, false],
+  ['POST', /^\/api\/public\/coupons\/([^/]+)\/redeem$/, apiSelfRedeem, null, true],
   ['GET', /^\/api\/public\/my-coupons$/, apiMyCoupons, null, false],
   ['GET', /^\/api\/public\/precheck\/(\d+)$/, apiPrecheck, null, false],
   ['POST', /^\/api\/public\/survey$/, apiSubmitSurvey, null, true],
@@ -2075,6 +2166,9 @@ var ROUTES = [
   ['GET', /^\/api\/public\/gift-image\/(\d+)$/, apiGiftImage, null, false, true],
   ['POST', /^\/api\/auth\/login$/, apiLogin, null, true],
   ['GET', /^\/api\/auth\/me$/, function (ctx) { return { user: ctx.user }; }, ROLES_ALL, false],
+  ['POST', /^\/api\/auth\/change-password$/, apiChangePassword, ROLES_ALL, true],
+  ['POST', /^\/api\/auth\/forgot-password$/, apiForgotPassword, null, true],
+  ['POST', /^\/api\/auth\/reset-password$/, apiResetPassword, null, true],
 
   ['GET', /^\/api\/admin\/dashboard$/, apiDashboard, ROLES_MGR, false],
   ['GET', /^\/api\/admin\/surveys$/, apiAdminListSurveys, ROLES_MGR, false],
@@ -2108,8 +2202,9 @@ var ROUTES = [
   ['POST', /^\/api\/admin\/system\/update$/, apiSystemUpdate, ['super'], true],
   ['POST', /^\/api\/admin\/system\/reconcile$/, function (ctx) { var r = reconcile(); audit(ctx, 'reconcile', 'system', null, r); return r; }, ['super'], true],
 
-  ['GET', /^\/api\/redeem\/lookup$/, apiRedeemLookup, ROLES_ALL, false],
-  ['POST', /^\/api\/redeem$/, apiRedeem, ROLES_ALL, true]
+  // 舊版「掃碼核銷」API：已改為客人頁面「點我兌換」，僅保留給管理者備用
+  ['GET', /^\/api\/redeem\/lookup$/, apiRedeemLookup, ROLES_MGR, false],
+  ['POST', /^\/api\/redeem$/, apiRedeem, ROLES_MGR, true]
 ];
 
 function parseQuery(qs) {

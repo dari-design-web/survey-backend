@@ -88,7 +88,7 @@ function check(name, cond, extra) { results.push([name, !!cond]); console.log((c
   const code = (await page.textContent('body')).match(/NA-\d{8}-\d{4}-[0-9A-F]{4}/)[0];
   check('填答送出 → 完成頁顯示兌換券 ' + code, !!code);
   check('兌換券顯示贈品名稱', (await page.innerText('body')).includes('測試贈品'));
-  check('QR Code 於本機產生（SVG）', await page.$('#qrBox svg') !== null);
+  check('兌換券顯示「點我兌換」按鈕、不再有 QR Code', await page.$('[data-redeem]') !== null && await page.$('#qrBox') === null);
   await page.screenshot({ path: path.join(__dirname, 'shots/2-success.png'), fullPage: true });
 
   // 2. 我的兌換券
@@ -151,16 +151,23 @@ function check(name, cond, extra) { results.push([name, !!cond]); console.log((c
   check('贈品圖片上傳（自動縮成正方形且 ≤120,000 字元）：' + giftStored, giftStored > 1000 && giftStored <= 120000);
   await page.screenshot({ path: path.join(__dirname, 'shots/3-gifts.png'), fullPage: true });
 
-  // 6. 核銷
-  await page.goto(base + '/admin/redeem.html');
-  await page.fill('#code', code);
-  await page.click('#lookupBtn');
-  await page.waitForSelector('#confirmBtn', { timeout: 8000 });
-  check('核銷查詢顯示贈品', (await page.textContent('body')).includes('測試贈品'));
-  await page.click('#confirmBtn');
-  await page.waitForSelector('text=核銷成功', { timeout: 8000 });
-  check('核銷成功', true);
-  await page.screenshot({ path: path.join(__dirname, 'shots/4-redeem.png'), fullPage: true });
+  // 6. 客人手機「點我兌換」
+  await page.goto(base + '/coupon.html?code=' + encodeURIComponent(code));
+  await page.waitForSelector('[data-redeem]', { timeout: 8000 });
+  await page.click('[data-redeem]');
+  await page.waitForSelector('.redeem-modal', { timeout: 5000 });
+  check('確認視窗：確定要兌換嗎？', (await page.innerText('.redeem-modal')).includes('確定要兌換嗎'));
+  await page.screenshot({ path: path.join(__dirname, 'shots/4a-confirm.png') });
+  await page.click('.rm-cancel');
+  env.Store.reset();
+  check('按「下次再說」不會兌換', (await page.$('.redeem-modal')) === null && env.Store.findOne('coupons', c => c.coupon_code === code).status === 'issued');
+  await page.click('[data-redeem]');
+  await page.click('.rm-ok');
+  await page.waitForSelector('text=兌換成功', { timeout: 8000 });
+  check('點我兌換 → 兌換成功並顯示贈品', (await page.innerText('.rm-success')).includes('測試贈品'));
+  await page.screenshot({ path: path.join(__dirname, 'shots/4-redeem.png') });
+  await page.click('.rm-success .rm-cancel');
+  check('兌換後券面顯示已兌換、按鈕消失', (await page.innerText('main')).includes('已兌換') && await page.$('[data-redeem]') === null);
   env.Store.reset();
   const s = env.giftStock(ids.gift_id);
   check('核銷後庫存：實際 24／預留 0', s.on_hand === 24 && s.reserved === 0, JSON.stringify(s));
@@ -178,7 +185,34 @@ function check(name, cond, extra) { results.push([name, !!cond]); console.log((c
     const m = body.match(/.{0,30}(失敗|Error|錯誤：).{0,30}/);
     check(`後台 ${p} 頁無錯誤`, !m, m && m[0].replace(/\s+/g, ' '));
   }
-  check('系統版本顯示', (await page.textContent('#sysInfo')).includes('3.4.1'));
+  check('系統版本顯示', (await page.textContent('#sysInfo')).includes('3.5.0'));
+  check('密碼頁有修改密碼、沒有新增帳號', (await page.innerText('main')).includes('修改管理者密碼') && !(await page.innerText('main')).includes('新增管理者'));
+  // 後台導覽不再有「現場核銷」
+  check('後台導覽沒有現場核銷', !(await page.innerText('body')).includes('現場核銷'));
+
+  // 9. 修改密碼
+  await page.fill('#pwOld', pw); await page.fill('#pwNew', 'Changed123'); await page.fill('#pwNew2', 'Changed123');
+  await page.click('#pwBtn');
+  await page.waitForSelector('#pwMsg:has-text("密碼已更新")', { timeout: 8000 });
+  check('後台修改密碼成功', true);
+
+  // 10. 忘記密碼
+  await page.evaluate(() => API.clearToken());
+  await page.goto(base + '/admin/login.html');
+  await page.click('text=忘記密碼？');
+  await page.click('#fpSend');
+  await page.waitForSelector('#fpStep2:not(.hidden)', { timeout: 8000 });
+  const mail = env.__mails[env.__mails.length - 1];
+  const vcode = mail.body.match(/驗證碼：(\d{6})/)[1];
+  check('驗證碼信寄到 dari25420001@gmail.com', mail.to === 'dari25420001@gmail.com');
+  await page.screenshot({ path: path.join(__dirname, 'shots/5-forgot.png') });
+  await page.fill('#fpCode', vcode); await page.fill('#fpPw', 'Forgot123'); await page.fill('#fpPw2', 'Forgot123');
+  await page.click('#fpOk');
+  await page.waitForSelector('#err:has-text("密碼已重設")', { timeout: 8000 });
+  await page.fill('#p', 'Forgot123');
+  await page.click('#btn');
+  await page.waitForURL(/dashboard/, { timeout: 8000 });
+  check('忘記密碼 → 用新密碼登入成功', true);
 
   check('頁面無 JavaScript 例外', errors.length === 0, errors.join(' | '));
   await browser.close();

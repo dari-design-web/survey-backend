@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>送出完成</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="config.js?v=3.4.9"></script>
-<script src="js/common.js?v=3.4.9"></script>
-<script src="js/api.js?v=3.4.9"></script>
+<script src="config.js?v=3.5.0"></script>
+<script src="js/common.js?v=3.5.0"></script>
+<script src="js/api.js?v=3.5.0"></script>
 </head>
 <body>
 <div class="customer-shell">
@@ -69,13 +69,13 @@ function readCache(code) {
     if (cached && cached.coupon) {
       renderCoupon(cached.coupon, cached.survey);
       // 立即顯示後，背景靜默更新一次（不阻塞畫面）
-      API.get('/api/public/coupons/' + encodeURIComponent(code))
+      API.get(couponPath(code))
         .then(r => renderCoupon(r.coupon, r.survey))
         .catch(() => {});
       return;
     }
     try {
-      const { coupon, survey } = await API.get('/api/public/coupons/' + encodeURIComponent(code));
+      const { coupon, survey } = await API.get(couponPath(code));
       renderCoupon(coupon, survey);
     } catch (e) {
       root.innerHTML = notice('error', 'alert', '無法載入兌換券：' + esc(e.message), 'alert') + links;
@@ -92,12 +92,19 @@ function readCache(code) {
   }
 })();
 
+function couponPath(code) {
+  let did = ''; try { did = localStorage.getItem('survey_device_id') || ''; } catch (_) {}
+  return '/api/public/coupons/' + encodeURIComponent(code) + '?deviceId=' + encodeURIComponent(did);
+}
+
 function renderCoupon(coupon, survey) {
-  // 自訂感謝文字常含「出示 QR」等指引，只在券仍可兌換時顯示；已兌換／逾期改用一般感謝文字
-  const thanks = (coupon && coupon.status === 'issued' && survey?.thank_you_message) || DEFAULT_THANKS;
+  // 自訂感謝文字只在券仍可兌換時顯示；已兌換／逾期改用一般感謝文字。舊版提到 QR 的文字不再適用
+  let thanks = (coupon && coupon.status === 'issued' && survey?.thank_you_message) || DEFAULT_THANKS;
+  if (/QR/i.test(thanks)) thanks = DEFAULT_THANKS;
   root.innerHTML = doneHeader('感謝您的回饋！', thanks) +
     '<div style="margin-top:24px">' + ticketHTML(coupon, survey) + '</div>' + termsHTML() + nextActionHTML(survey) + links;
   loadGiftImages(root);
+  bindRedeem(root, c => renderCoupon(c, survey));
 }
 </script>
 </body>

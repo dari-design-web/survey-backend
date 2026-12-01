@@ -105,6 +105,7 @@ function createEnv(opts = {}) {
       getScriptId: () => 'SCRIPTID', getOAuthToken: () => 'tok'
     },
     UrlFetchApp: opts.UrlFetchApp || { fetch() { throw new Error('no network in test'); } },
+    MailApp: { sendEmail(o) { (ctx.__mails = ctx.__mails || []).push(o); } },
     Logger: { log() {} },
     Date, JSON, Math
   };

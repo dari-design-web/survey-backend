@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>贈品庫存</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="../config.js?v=3.4.9"></script>
-<script src="../js/common.js?v=3.4.9"></script>
-<script src="../js/api.js?v=3.4.9"></script>
+<script src="../config.js?v=3.5.0"></script>
+<script src="../js/common.js?v=3.5.0"></script>
+<script src="../js/api.js?v=3.5.0"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen">
 <script>renderAdminHeader('gifts');</script>
@@ -16,7 +16,7 @@
     <div><p class="eyebrow">贈品庫存</p><h1 style="margin-top:8px">贈品與庫存</h1></div>
     <button type="button" onclick="toggleNew()" class="btn btn-primary">＋ 新增贈品</button>
   </header>
-  <div style="margin-bottom:24px"><script>document.write(notice('', 'info', '<strong>實際庫存</strong>＝現場應有數量；<strong>已預留</strong>＝已發出、未兌換且未逾期的券；<strong>可發</strong>＝實際庫存 − 已預留。客人完成問卷時先預扣 1 份；券逾期（24 小時）或作廢會自動回到可發。'))</script></div>
+  <div style="margin-bottom:24px"><script>document.write(notice('', 'info', '<strong>實際庫存</strong>＝現場應有數量；<strong>已預留</strong>＝已發出、未兌換且未逾期的券；<strong>可發</strong>＝實際庫存 − 已預留。客人完成問卷時先預扣 1 份；券逾期（領券日起 30 天）或作廢會自動回到可發。'))</script></div>
 
   <div id="newBox" class="hidden card" style="margin-bottom:24px">
     <h2>新增贈品</h2>

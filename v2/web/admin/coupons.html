@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>兌換券管理</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="../config.js?v=3.4.9"></script>
-<script src="../js/common.js?v=3.4.9"></script>
-<script src="../js/api.js?v=3.4.9"></script>
+<script src="../config.js?v=3.5.0"></script>
+<script src="../js/common.js?v=3.5.0"></script>
+<script src="../js/api.js?v=3.5.0"></script>
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen">
 <script>renderAdminHeader('coupons');</script>
@@ -33,7 +33,7 @@
         <tr><th class="px-4 py-3 text-left">編號</th><th class="px-4 py-3 text-left">使用者</th>
         <th class="px-4 py-3 text-left">問卷</th><th class="px-4 py-3 text-left">產生</th>
         <th class="px-4 py-3 text-left">期限</th><th class="px-4 py-3 text-center">狀態</th>
-        <th class="px-4 py-3 text-left">核銷</th><th class="px-4 py-3 text-center">操作</th></tr>
+        <th class="px-4 py-3 text-left">兌換</th><th class="px-4 py-3 text-center">操作</th></tr>
       </thead>
       <tbody id="tb" class="divide-y divide-slate-100"></tbody>
     </table>
@@ -56,7 +56,7 @@ async function load() {
       <td class="px-4 py-3 text-xs">${esc(fmtTpe(r.issued_at))}</td>
       <td class="px-4 py-3 text-xs">${esc(fmtTpe(r.expires_at))}</td>
       <td class="px-4 py-3 text-center text-xs"><span class="bg-${col}-100 text-${col}-700 px-2 py-0.5 rounded">${lab}</span></td>
-      <td class="px-4 py-3 text-xs">${r.redeemed_at ? esc(fmtTpe(r.redeemed_at)) + '<br><span class="text-slate-500">by ' + esc(r.redeemer_name || '—') + '</span>' : '—'}</td>
+      <td class="px-4 py-3 text-xs">${r.redeemed_at ? esc(fmtTpe(r.redeemed_at)) + '<br><span class="text-slate-500">' + (r.redeemer_name ? '由 ' + esc(r.redeemer_name) : '客人頁面點我兌換') + '</span>' : '—'}</td>
       <td class="px-4 py-3 text-center text-xs">
         ${r.status === 'issued' ? `<button onclick="voidC(${r.id})" class="text-red-600 hover:underline">作廢</button>` : '—'}
       </td>

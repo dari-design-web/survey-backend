@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>兌換券</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="config.js?v=3.4.9"></script>
-<script src="js/common.js?v=3.4.9"></script>
-<script src="js/api.js?v=3.4.9"></script>
+<script src="config.js?v=3.5.0"></script>
+<script src="js/common.js?v=3.5.0"></script>
+<script src="js/api.js?v=3.5.0"></script>
 </head>
 <body>
 <div class="customer-shell">
@@ -24,9 +24,10 @@ const root = document.getElementById('root');
 (async () => {
   if (!code) { root.innerHTML = notice('error', 'alert', '缺少兌換券編號。', 'alert'); return; }
   try {
-    const { coupon, survey } = await API.get('/api/public/coupons/' + encodeURIComponent(code));
-    root.innerHTML = ticketHTML(coupon, survey) + termsHTML();
-    loadGiftImages(root);
+    let did = ''; try { did = localStorage.getItem('survey_device_id') || ''; } catch (_) {}
+    const { coupon, survey } = await API.get('/api/public/coupons/' + encodeURIComponent(code) + '?deviceId=' + encodeURIComponent(did));
+    const show = c => { root.innerHTML = ticketHTML(c, survey) + termsHTML(); loadGiftImages(root); bindRedeem(root, show); };
+    show(coupon);
   } catch (e) {
     const notFound = e.status === 404 || /not_found/.test(e.message);
     root.innerHTML = `<div class="result-state error"><div class="state-symbol">${icon('alert', 32)}</div><h1>${notFound ? '查無此兌換券' : '暫時無法讀取兌換券'}</h1>

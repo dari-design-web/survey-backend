@@ -27,7 +27,7 @@
   };
   window.ORG_NAME = '林口國家檔案館';
   window.ORG_SUB = '附屬服務設施';
-  window.REDEEM_RULE = '請於 24 小時內至服務台兌換，逾時自動取消';
+  window.REDEEM_RULE = '請在兌換期限內到兌換地點出示此畫面，由服務人員按「點我兌換」。逾期自動取消。';
 
   window.brandHeader = function () {
     return `<header class="brand-header"><span class="brand-mark">${icon('archive', 28)}</span>
@@ -57,26 +57,30 @@
     const s = COUPON_STATE[status] || { label: status, cls: 'gray', icon: 'info' };
     return `<span class="badge ${s.cls}">${icon(s.icon, 16)}${s.label}</span>`;
   };
-  // QR Code 在手機上直接產生，券號不會傳給任何外部網站
-  window.qrImg = function (text) {
-    try {
-      const qr = qrcode(0, 'M');
-      qr.addData(String(text));
-      qr.make();
-      return qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true, alt: '兌換券 QR Code' })
-        .replace('<svg ', '<svg role="img" aria-label="兌換券 QR Code" width="212" height="212" ');
-    } catch (e) {
-      return '<p class="muted" style="text-align:center">QR Code 無法顯示，請改出示下方券號。</p>';
-    }
-  };
 })();
 
-// 兌換券票券（success.html 與 coupon.html 共用）：有效時才顯示可掃描 QR
+// 兌換券票券（success.html 與 coupon.html 共用）：未兌換時顯示「點我兌換」，由服務人員在客人手機上按下
 window.ticketHTML = function (coupon, survey) {
   const st = coupon.status;
   const active = st === 'issued';
   const fmt = (window.fmtTpe || (x => x));
   const row = (k, v) => v ? `<div><dt>${k}</dt><dd>${v}</dd></div>` : '';
+  let action;
+  if (active && coupon.owned) {
+    action = `<div class="redeem-box">
+        <p class="redeem-hint">${icon('info', 18)}請將此畫面出示給服務人員，<strong>由服務人員按下</strong></p>
+        <button type="button" class="btn btn-primary full redeem-btn" data-redeem="${escHtml(coupon.coupon_code)}">${icon('gift', 24)}點我兌換</button>
+      </div>`;
+  } else if (active) {
+    action = `<div class="redeem-box">${notice('warning', 'alert', '請用<strong>領券時的 Google 帳號</strong>開啟「我的兌換券」，才能兌換這張券。')}
+        <a class="btn btn-secondary full" style="margin-top:12px" href="my-coupons.html">前往我的兌換券</a></div>`;
+  } else if (st === 'redeemed') {
+    action = `<div class="redeem-done">${icon('check', 40)}<strong>已兌換</strong>
+        <span>${escHtml(fmt(coupon.redeemed_at, 'short'))}</span></div>`;
+  } else {
+    action = `<div class="redeem-done off">${icon(COUPON_STATE[st] ? COUPON_STATE[st].icon : 'x', 40)}
+        <strong>此券${escHtml((COUPON_STATE[st] || {}).label || '無效')}，無法兌換</strong></div>`;
+  }
   return `<article class="card ticket">
     <div class="ticket-head">
       ${survey && survey.location_name ? `<p class="eyebrow">${escHtml(survey.location_name)}</p>` : ''}
@@ -84,27 +88,98 @@ window.ticketHTML = function (coupon, survey) {
       <p class="muted">${escHtml((survey && survey.coupon_subtitle) || '感謝您完成滿意度調查')}</p>
       <div style="margin-top:12px">${couponBadge(st)}</div>
       ${survey && survey.gift_image && survey.gift_id === coupon.gift_id ? `<div style="margin-top:16px;display:flex;justify-content:center">${giftImgTag(coupon.gift_id, survey.gift_image, 120)}</div>` : ''}
+      ${coupon.gift_name ? `<p class="ticket-gift">${escHtml(coupon.gift_name)}</p>` : ''}
     </div>
-    ${active
-      ? `<div class="qr-box" id="qrBox">${qrImg(coupon.qr_code_value || coupon.coupon_code)}</div>
-         <p class="muted" style="text-align:center">請將此畫面出示給服務台人員掃描</p>`
-      : `<div class="qr-box" id="qrBox" style="flex-direction:column;gap:8px;color:var(--muted)">${icon(COUPON_STATE[st] ? COUPON_STATE[st].icon : 'x', 40)}
-           <strong>此券${escHtml((COUPON_STATE[st] || {}).label || '無效')}，無法兌換</strong></div>`}
-    <p class="ticket-code mono">${escHtml(coupon.coupon_code)}</p>
+    ${action}
     <dl class="meta-list">
-      ${row('贈品', coupon.gift_name ? `<strong>${escHtml(coupon.gift_name)}</strong>` : '')}
+      ${row('券號', `<span class="mono">${escHtml(coupon.coupon_code)}</span>`)}
       ${row('取得時間', escHtml(fmt(coupon.issued_at, 'short')))}
       ${row('兌換期限', `<strong>${escHtml(fmt(coupon.expires_at, 'short'))}</strong>`)}
       ${row('兌換地點', survey && survey.redemption_location ? escHtml(survey.redemption_location) : '')}
-      ${row('核銷時間', coupon.redeemed_at ? escHtml(fmt(coupon.redeemed_at, 'short')) : '')}
+      ${row('兌換時間', coupon.redeemed_at ? escHtml(fmt(coupon.redeemed_at, 'short')) : '')}
     </dl>
     ${active ? `<div class="deadline row">${icon('clock', 22)}<div>${REDEEM_RULE}</div></div>` : ''}
   </article>`;
 };
 
+/** 讓 root 內的「點我兌換」按鈕可用：先跳確認視窗，確認後兌換，成功後以 onDone(新券資料) 重新顯示 */
+window.bindRedeem = function (root, onDone) {
+  root.querySelectorAll('[data-redeem]').forEach(btn => {
+    btn.addEventListener('click', () => openRedeemConfirm(btn.dataset.redeem, onDone));
+  });
+};
+
+function redeemDeviceId() { try { return localStorage.getItem('survey_device_id') || ''; } catch (_) { return ''; } }
+
+window.openRedeemConfirm = function (code, onDone) {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-backdrop redeem-modal';
+  wrap.innerHTML = `<div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="rmTitle">
+      <h2 id="rmTitle">確定要兌換嗎？</h2>
+      <p class="rm-text">本券一旦使用將無法復原。</p>
+      <div id="rmErr" role="alert"></div>
+      <button type="button" class="btn rm-cancel full">下次再說</button>
+      <button type="button" class="rm-ok">點我兌換</button>
+    </div>`;
+  document.body.appendChild(wrap);
+  const close = () => wrap.remove();
+  const ok = wrap.querySelector('.rm-ok'), cancel = wrap.querySelector('.rm-cancel'), err = wrap.querySelector('#rmErr');
+  cancel.focus();
+  cancel.onclick = close;
+  wrap.addEventListener('click', e => { if (e.target === wrap) close(); });
+  ok.onclick = async () => {
+    ok.disabled = cancel.disabled = true; ok.textContent = '兌換中…';
+    try {
+      const r = await API.post('/api/public/coupons/' + encodeURIComponent(code) + '/redeem', { deviceId: redeemDeviceId() });
+      close();
+      if (r.coupon) onDone(r.coupon, r);
+      if (r.ok) showRedeemSuccess(r.coupon);
+      else alert(r.message || '無法兌換');
+    } catch (e) {
+      err.innerHTML = notice('error', 'alert', escHtml(e.message), 'alert');
+      ok.disabled = cancel.disabled = false; ok.textContent = '點我兌換';
+    }
+  };
+};
+
+/** 兌換成功：全螢幕大字，讓服務人員一眼確認 */
+window.showRedeemSuccess = function (coupon) {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-backdrop redeem-modal';
+  wrap.innerHTML = `<div class="modal-panel rm-success" role="dialog" aria-modal="true" aria-labelledby="rsTitle">
+      <div class="rs-check">${icon('check', 48)}</div>
+      <h2 id="rsTitle">兌換成功</h2>
+      ${coupon && coupon.gift_name ? `<p class="rs-gift">請交付：<strong>${escHtml(coupon.gift_name)}</strong></p>` : ''}
+      <p class="rm-text">${escHtml((window.fmtTpe || (x => x))(coupon && coupon.redeemed_at, 'short'))}</p>
+      <button type="button" class="btn rm-cancel full">完成</button>
+    </div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector('.rm-cancel').onclick = () => wrap.remove();
+};
+
+(function () {
+  const css = `.redeem-box{margin:20px 0 4px}.redeem-hint{display:block;color:var(--muted);margin-bottom:12px;text-align:center}.redeem-hint svg{margin:-3px 4px 0 0}
+.redeem-btn{min-height:64px;font-size:22px;letter-spacing:.1em;border-radius:16px}
+.ticket-gift{font-size:20px;font-weight:700;margin-top:12px}
+.redeem-done{display:flex;flex-direction:column;align-items:center;gap:6px;margin:20px 0 4px;padding:20px;border-radius:16px;background:var(--gray-bg);color:var(--gray);text-align:center}
+.redeem-done strong{font-size:22px}.redeem-done.off{background:var(--red-bg);color:var(--red)}
+.redeem-modal .modal-panel{background:var(--green);color:#fff;text-align:center;padding:36px 28px 28px;max-width:400px;border-radius:24px}
+.redeem-modal h2{color:#FFE08A;font-size:28px;letter-spacing:.06em}
+.redeem-modal .rm-text{color:#FFE08A;margin:20px 0 28px;font-size:18px}
+.redeem-modal .rm-cancel{background:#D9A94B;color:#fff;min-height:60px;font-size:20px;letter-spacing:.1em;border-radius:16px;box-shadow:0 4px 12px #0003}
+.redeem-modal .rm-ok{display:block;margin:24px auto 0;background:none;border:0;color:#FFE08A;font-size:20px;font-weight:700;text-decoration:underline;text-underline-offset:6px;min-height:48px;padding:8px 16px}
+.redeem-modal .rm-ok:disabled{background:none!important;opacity:.6}
+.redeem-modal #rmErr .notice{margin-bottom:16px;text-align:left}
+.rm-success .rs-check{width:88px;height:88px;border-radius:50%;background:#fff;color:var(--green);display:flex;align-items:center;justify-content:center;margin:0 auto 16px}
+.rm-success .rs-gift{margin-top:12px;font-size:18px}`;
+  const st = document.createElement('style'); st.textContent = css;
+  (document.head || document.documentElement).appendChild(st);
+})();
+
 window.TERMS = [
   '本券限完成問卷後取得，限本人使用。',
-  '請於 24 小時內至服務台兌換，逾時自動取消，恕不補發。',
+  '兌換期限為領券日起 30 天，逾期自動取消，恕不補發。',
+  '「點我兌換」須由服務人員按下；自行按下即視為已兌換，恕不補發。',
   '本券不得轉售、兌換現金或折抵其他消費。',
   '贈品數量有限，兌完為止。',
   '主辦單位保有活動內容調整、兌換資格審核及最終解釋之權利。'

@@ -203,7 +203,7 @@ test('必填、條件題與偽造資料 → 後端拒絕', () => {
   assert.strictEqual(submit(c, 'd3', { answers: ans2 }).status, 400);
 });
 
-test('權限：未登入、staff 不能做管理操作；staff 可核銷', () => {
+test('權限：未登入、staff 不能做管理操作，也不能用舊核銷 API', () => {
   const c = boot();
   assert.strictEqual(api(c.env, 'GET', '/api/admin/responses').status, 401);
   assert.strictEqual(api(c.env, 'GET', '/api/admin/responses', null, 'a.b.c').status, 401);
@@ -213,7 +213,7 @@ test('權限：未登入、staff 不能做管理操作；staff 可核銷', () =>
   assert.strictEqual(api(c.env, 'GET', '/api/admin/responses', null, st).status, 403);
   assert.strictEqual(api(c.env, 'POST', '/api/admin/gifts/1/stock', { action: 'receive', qty: 5 }, st).status, 403);
   const code = submit(c, 'devA').body.coupon.coupon_code;
-  assert.strictEqual(api(c.env, 'POST', '/api/redeem', { code }, st).body.ok, true);
+  assert.strictEqual(api(c.env, 'POST', '/api/redeem', { code }, st).status, 403);
   // 停用帳號後 token 立即失效
   const uid = c.env.Store.findOne('admin_users', u => u.email === 'staff@x.com').id;
   api(c.env, 'PUT', '/api/admin/admin-users/' + uid, { name: '現場', role: 'staff', is_active: false }, c.T);
@@ -263,21 +263,23 @@ test('換新贈品：新增贈品並切換問卷 → 新券掛新贈品', () => 
   assert.strictEqual(c.env.giftStock(g2.id).available, 49);
 });
 
-test('兌換期限 24 小時：逾時未兌換自動取消並回補庫存', () => {
+test('兌換期限 30 天（到第 30 天 23:59:59 台灣時間）：逾時未兌換自動取消並回補庫存', () => {
   const c = boot();
   const cp = submit(c, 'devA').body.coupon;
-  const hrs = (new Date(cp.expires_at) - new Date(cp.issued_at)) / 3600000;
-  assert.strictEqual(hrs, 24);
+  const tpe = d => new Date(new Date(d).getTime() + 8 * 3600000).toISOString().slice(0, 19);
+  const expect = new Date(Date.parse(tpe(cp.issued_at).slice(0, 10) + 'T23:59:59Z') + 30 * 86400000).toISOString().slice(0, 19);
+  assert.strictEqual(tpe(cp.expires_at), expect);
   assert.strictEqual(c.env.giftStock(c.ids.gift_id).available, 19);
   c.env.Store.update('coupons', cp.id, { expires_at: new Date(Date.now() - 1).toISOString() });
   assert.strictEqual(c.env.giftStock(c.ids.gift_id).available, 20);
   const lk = api(c.env, 'GET', '/api/redeem/lookup?code=' + cp.coupon_code, null, c.T).body.coupon;
   assert.strictEqual(lk.status, 'expired');
-  // 後台可改期限（小時）
+  // 後台可改期限（天）
   const sv = api(c.env, 'GET', '/api/admin/surveys/' + c.ids.survey_id, null, c.T).body.survey;
-  api(c.env, 'PUT', '/api/admin/surveys/' + sv.id, Object.assign({}, sv, { coupon_valid_hours: 2 }), c.T);
+  api(c.env, 'PUT', '/api/admin/surveys/' + sv.id, Object.assign({}, sv, { coupon_valid_days: 7 }), c.T);
   const cp2 = submit(c, 'devB').body.coupon;
-  assert.strictEqual((new Date(cp2.expires_at) - new Date(cp2.issued_at)) / 3600000, 2);
+  const exp2 = new Date(Date.parse(tpe(cp2.issued_at).slice(0, 10) + 'T23:59:59Z') + 7 * 86400000).toISOString().slice(0, 19);
+  assert.strictEqual(tpe(cp2.expires_at), exp2);
 });
 
 console.log('\nGPT 審查（R1–R6）回歸測試');
@@ -666,6 +668,84 @@ test('自動更新：GitHub 版本相同時不動作', () => {
   const env = createEnv({ UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContentText: () => env.CODE_VERSION }) } });
   const r = env.selfUpdate(true);
   assert.strictEqual(r.updated, false);
+});
+
+
+console.log('\n點我兌換、改密碼、忘記密碼（3.5.0）');
+test('客人頁面點我兌換：本人可兌換、扣庫存、不能重複；他人不能兌換', () => {
+  const c = boot();
+  const cp = submit(c, 'devA').body.coupon;
+  submit(c, 'devB');
+  const g0 = c.env.giftStock(c.ids.gift_id);
+  assert.strictEqual(api(c.env, 'GET', '/api/public/coupons/' + cp.coupon_code + '?deviceId=devA').body.coupon.owned, true);
+  assert.strictEqual(api(c.env, 'GET', '/api/public/coupons/' + cp.coupon_code + '?deviceId=devB').body.coupon.owned, false);
+  assert.strictEqual(api(c.env, 'POST', '/api/public/coupons/' + cp.coupon_code + '/redeem', { deviceId: 'devB' }).status, 403);
+  assert.strictEqual(api(c.env, 'POST', '/api/public/coupons/' + cp.coupon_code + '/redeem', {}).status, 403);
+  const r = api(c.env, 'POST', '/api/public/coupons/' + cp.coupon_code + '/redeem', { deviceId: 'devA' });
+  assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+  assert.strictEqual(r.body.ok, true);
+  assert.strictEqual(r.body.coupon.status, 'redeemed');
+  assert.strictEqual(r.body.coupon.user_id, undefined);
+  const g1 = c.env.giftStock(c.ids.gift_id);
+  assert.strictEqual(g1.on_hand, g0.on_hand - 1);
+  assert.strictEqual(g1.reserved, g0.reserved - 1);
+  assert.strictEqual(g1.available, g0.available);
+  const r2 = api(c.env, 'POST', '/api/public/coupons/' + cp.coupon_code + '/redeem', { deviceId: 'devA' });
+  assert.strictEqual(r2.body.ok, false);
+  assert.strictEqual(r2.body.status, 'already_redeemed');
+  assert.strictEqual(c.env.giftStock(c.ids.gift_id).on_hand, g0.on_hand - 1);
+  const log = c.env.Store.find('redemption_logs', l => l.coupon_id === cp.id && l.action === 'redeem')[0];
+  assert.ok(/點我兌換/.test(log.note));
+  assert.strictEqual(submit(c, 'devA').body.reason, 'monthly_limit');
+  assert.strictEqual(api(c.env, 'POST', '/api/public/coupons/NOPE/redeem', { deviceId: 'devA' }).status, 404);
+});
+
+test('點我兌換：逾期券不能兌換', () => {
+  const c = boot();
+  const cp = submit(c, 'devA').body.coupon;
+  c.env.Store.update('coupons', cp.id, { expires_at: new Date(Date.now() - 1000).toISOString() });
+  const r = api(c.env, 'POST', '/api/public/coupons/' + cp.coupon_code + '/redeem', { deviceId: 'devA' });
+  assert.strictEqual(r.body.ok, false);
+  assert.strictEqual(r.body.status, 'expired');
+});
+
+test('管理者修改密碼：需正確的目前密碼', () => {
+  const c = boot();
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/change-password', { old_password: 'x', new_password: 'NewPass123' }, c.T).status, 400);
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/change-password', { old_password: c.pw, new_password: 'short' }, c.T).status, 400);
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/change-password', { old_password: c.pw, new_password: 'NewPass123' }, c.T).status, 200);
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/login', { login: 'dari25420001@gmail.com', password: c.pw }).status, 401);
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/login', { login: 'dari25420001@gmail.com', password: 'NewPass123' }).status, 200);
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/change-password', { old_password: 'a', new_password: 'NewPass123' }).status, 401);
+});
+
+test('忘記密碼：寄 6 位數驗證碼到固定信箱、用過即失效、成功後可登入並解除鎖定', () => {
+  const c = boot();
+  for (let i = 0; i < 5; i++) api(c.env, 'POST', '/api/auth/login', { login: 'dari25420001@gmail.com', password: 'bad' });
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/login', { login: 'dari25420001@gmail.com', password: c.pw }).status, 429);
+  const f1 = api(c.env, 'POST', '/api/auth/forgot-password', {});
+  assert.strictEqual(f1.status, 200, JSON.stringify(f1.body));
+  assert.ok(!/dari25420001@/.test(f1.body.message));
+  const mail = c.env.__mails.pop();
+  assert.strictEqual(mail.to, 'dari25420001@gmail.com');
+  const code = mail.body.match(/驗證碼：(\d{6})/)[1];
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/forgot-password', {}).status, 429);
+  const wrong = code === '000000' ? '111111' : '000000';
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/reset-password', { code: wrong, password: 'Reset12345' }).status, 400);
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/reset-password', { code, password: 'short' }).status, 400);
+  const ok = api(c.env, 'POST', '/api/auth/reset-password', { code, password: 'Reset12345' });
+  assert.strictEqual(ok.status, 200, JSON.stringify(ok.body));
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/reset-password', { code, password: 'Other12345' }).status, 400);
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/login', { login: 'dari25420001@gmail.com', password: 'Reset12345' }).status, 200);
+});
+
+test('忘記密碼：驗證碼錯 5 次後作廢', () => {
+  const c = boot();
+  api(c.env, 'POST', '/api/auth/forgot-password', {});
+  const code = c.env.__mails.pop().body.match(/驗證碼：(\d{6})/)[1];
+  const wrong = code === '000000' ? '111111' : '000000';
+  for (let i = 0; i < 5; i++) assert.strictEqual(api(c.env, 'POST', '/api/auth/reset-password', { code: wrong, password: 'Reset12345' }).status, 400);
+  assert.strictEqual(api(c.env, 'POST', '/api/auth/reset-password', { code, password: 'Reset12345' }).status, 429);
 });
 
 console.log(`\n結果：${passed} 通過，${failed} 失敗`);

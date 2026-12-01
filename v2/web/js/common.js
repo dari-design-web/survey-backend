@@ -13,7 +13,6 @@
     '<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&display=swap" rel="stylesheet">' +
     '<link rel="stylesheet" href="' + base + 'css/design.css?v=' + V + '">' +
     '<link rel="stylesheet" href="' + base + 'css/theme.css?v=' + V + '">' +
-    '<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"><\/script>' +
     '<script src="' + base + 'js/ui.js?v=' + V + '"><\/script>');
 
   // Tailwind 自訂主題（CDN 模式）：品牌色改為設計系統的墨綠
@@ -57,9 +56,8 @@
       mgr && ['comments', 'comments.html', '民眾意見', 'msg'],
       mgr && ['coupons', 'coupons.html', '兌換券', 'ticket'],
       mgr && ['gifts', 'gifts.html', '贈品庫存', 'gift'],
-      ['redeem', 'redeem.html', '現場核銷', 'scan'],
       mgr && ['export', 'export.html', '資料匯出', 'download'],
-      u.role === 'super' && ['users', 'users.html', '帳號與系統', 'users']
+      ['users', 'users.html', u.role === 'super' ? '密碼與系統' : '修改密碼', 'users']
     ].filter(Boolean);
     const cur = k => k === currentTab ? 'aria-current="page"' : '';
     const roleZh = { super: '超級管理者', admin: '管理者', staff: '現場人員' }[u.role] || u.role;

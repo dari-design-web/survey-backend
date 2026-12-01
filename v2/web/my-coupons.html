@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>我的兌換券</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="config.js?v=3.4.9"></script>
-<script src="js/common.js?v=3.4.9"></script>
-<script src="js/api.js?v=3.4.9"></script>
+<script src="config.js?v=3.5.0"></script>
+<script src="js/common.js?v=3.5.0"></script>
+<script src="js/api.js?v=3.5.0"></script>
 </head>
 <body>
 <div class="customer-shell">
@@ -72,7 +72,7 @@ function renderCard(c) {
       <div><dt>${c.status === 'redeemed' ? '兌換時間' : '兌換期限'}</dt><dd>${escHtml(fmtTpe(c.status === 'redeemed' ? c.redeemed_at : c.expires_at, 'short'))}</dd></div>
       ${c.redemption_location ? `<div><dt>兌換地點</dt><dd>${escHtml(c.redemption_location)}</dd></div>` : ''}
     </dl>
-    <a class="btn ${active ? 'btn-primary' : 'btn-plain'} full" href="coupon.html?code=${encodeURIComponent(c.coupon_code)}">${active ? '出示兌換券' : '查看紀錄'} ${icon('arrow')}</a>
+    <a class="btn ${active ? 'btn-primary' : 'btn-plain'} full" href="coupon.html?code=${encodeURIComponent(c.coupon_code)}">${active ? '開啟兌換券' : '查看紀錄'} ${icon('arrow')}</a>
   </article>`;
 }
 

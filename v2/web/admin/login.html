@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>管理者登入</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="../config.js?v=3.4.9"></script>
-<script src="../js/common.js?v=3.4.9"></script>
-<script src="../js/api.js?v=3.4.9"></script>
+<script src="../config.js?v=3.5.0"></script>
+<script src="../js/common.js?v=3.5.0"></script>
+<script src="../js/api.js?v=3.5.0"></script>
 </head>
 <body>
 <div class="login-layout">
@@ -27,7 +27,8 @@
       <label class="field" for="p"><span>密碼</span><input type="password" id="p" required autocomplete="current-password" class="input"></label>
       <button type="submit" id="btn" class="btn btn-primary primary-action full">登入</button>
     </form>
-    <p class="muted" style="margin-top:20px">忘記密碼請聯絡系統管理者。連續輸入錯誤 5 次會暫停登入 10 分鐘。</p>
+    <p style="margin-top:16px"><button type="button" class="link" style="background:none;border:0;padding:0" onclick="openForgot()">忘記密碼？</button></p>
+    <p class="muted" style="margin-top:8px">連續輸入錯誤 5 次會暫停登入 10 分鐘。</p>
   </div></section>
 </div>
 <style>@media(max-width:767px){.login-layout{grid-template-columns:1fr}.login-story{padding:28px 20px}.login-story .archive-art{display:none}.login-story h1{font-size:26px;margin-top:16px}}</style>
@@ -44,13 +45,62 @@ document.getElementById('f').addEventListener('submit', async e => {
       password: document.getElementById('p').value
     });
     API.setToken(r.token);
-    location.href = r.user.role === 'staff' ? 'redeem.html' : 'dashboard.html';
+    location.href = r.user.role === 'staff' ? 'users.html' : 'dashboard.html';
   } catch (e2) {
     err.innerHTML = notice('error', 'alert', escHtml(e2.message), 'alert');
     err.classList.remove('hidden');
     btn.disabled = false; btn.textContent = '登入';
   }
 });
+
+// ===== 忘記密碼：寄驗證碼 → 輸入驗證碼與新密碼 =====
+function openForgot() {
+  const w = document.createElement('div');
+  w.className = 'modal-backdrop';
+  w.innerHTML = `<div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="fpTitle">
+    <h2 id="fpTitle">重設密碼</h2>
+    <p class="muted" style="margin-top:8px">按「寄送驗證碼」，系統會寄一組 6 位數驗證碼到管理者信箱。</p>
+    <div id="fpMsg" style="margin-top:16px"></div>
+    <button type="button" id="fpSend" class="btn btn-secondary full" style="margin-top:16px">寄送驗證碼</button>
+    <div id="fpStep2" class="hidden">
+      <label class="field" for="fpCode"><span>驗證碼（6 位數）</span><input id="fpCode" class="input" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+      <label class="field" for="fpPw"><span>新密碼（至少 8 個字元）</span><input id="fpPw" type="password" class="input" autocomplete="new-password"></label>
+      <label class="field" for="fpPw2"><span>再輸入一次新密碼</span><input id="fpPw2" type="password" class="input" autocomplete="new-password"></label>
+      <button type="button" id="fpOk" class="btn btn-primary full" style="margin-top:20px">設定新密碼</button>
+    </div>
+    <button type="button" id="fpClose" class="btn btn-plain full" style="margin-top:12px">關閉</button>
+  </div>`;
+  document.body.appendChild(w);
+  const $ = id => w.querySelector('#' + id);
+  const msg = (kind, text) => { $('fpMsg').innerHTML = notice(kind, kind === 'error' ? 'alert' : 'check', escHtml(text), kind === 'error' ? 'alert' : 'status'); };
+  $('fpClose').onclick = () => w.remove();
+  $('fpSend').onclick = async () => {
+    const b = $('fpSend'); b.disabled = true; b.textContent = '寄送中…';
+    try {
+      const r = await API.post('/api/auth/forgot-password', {});
+      msg('success', r.message + '請到信箱查看。');
+      $('fpStep2').classList.remove('hidden'); $('fpCode').focus();
+      b.textContent = '重新寄送'; setTimeout(() => { b.disabled = false; }, 60000);
+    } catch (e) { msg('error', e.message); b.disabled = false; b.textContent = '寄送驗證碼'; }
+  };
+  $('fpOk').onclick = async () => {
+    const code = $('fpCode').value.trim(), pw = $('fpPw').value, pw2 = $('fpPw2').value;
+    if (!/^\d{6}$/.test(code)) return msg('error', '請輸入信中的 6 位數驗證碼');
+    if (pw.length < 8) return msg('error', '新密碼至少 8 個字元');
+    if (pw !== pw2) return msg('error', '兩次輸入的新密碼不一致');
+    const b = $('fpOk'); b.disabled = true; b.textContent = '設定中…';
+    try {
+      const r = await API.post('/api/auth/reset-password', { code, password: pw });
+      w.remove();
+      document.getElementById('e').value = r.login || '';
+      document.getElementById('p').value = '';
+      const err = document.getElementById('err');
+      err.innerHTML = notice('success', 'check', escHtml(r.message));
+      err.classList.remove('hidden');
+      document.getElementById('p').focus();
+    } catch (e) { msg('error', e.message); b.disabled = false; b.textContent = '設定新密碼'; }
+  };
+}
 </script>
 </body>
 </html>
