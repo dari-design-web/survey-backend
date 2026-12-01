@@ -15,13 +15,14 @@ const env = createEnv();
 const pw = env.setup().match(/密碼：(\S+)/)[1];
 const ids = env.seedDemo();
 const api = (method, p, body, token) => env.dispatch({ method, path: p, body, token });
+const DEMO_PW = process.env.MANUAL_PW || 'demo-pass-123'; // 截圖用範例密碼（密碼欄只顯示圓點）
 const T = api('POST', '/api/auth/login', { email: 'dari25420001@gmail.com', password: pw }).body.token;
 
 // 範例資料：贈品改名＋圖片、現場人員帳號、三張券（可兌換／已使用／已逾期）
 api('PUT', '/api/admin/gifts/' + ids.gift_id, { name: '範例贈品（帆布袋）', is_active: true, low_stock_alert: 5 }, T);
 const img = fs.readFileSync(path.join(OUT, '..', 'gift-sample.jpg')).toString('base64');
 api('POST', '/api/admin/gifts/' + ids.gift_id + '/image', { data_url: 'data:image/jpeg;base64,' + img }, T);
-api('POST', '/api/admin/admin-users', { name: '櫃台小陳', username: 'staff01', password: 'demo12345', role: 'staff' }, T);
+api('POST', '/api/admin/admin-users', { name: '文創商店', username: 'staff', password: DEMO_PW, role: 'staff' }, T);
 const qs = api('GET', '/api/public/surveys/' + ids.survey_id).body.questions;
 function answers() {
   return qs.filter(q => q.question_type !== 'section').map(q => {
@@ -116,7 +117,7 @@ async function mark(page, items) {
 
   // 1. 登入
   await page.goto(base + '/admin/login.html');
-  await page.fill('#e', 'staff01'); await page.fill('#p', 'demo12345');
+  await page.fill('#e', 'staff'); await page.fill('#p', DEMO_PW);
   await page.evaluate(() => document.querySelector('#e').scrollIntoView({ block: 'center' }));
   await mark(page, [['#e', '1', 'right'], ['#p', '2', 'right'], ['#btn', '3', 'right']]);
   await shot('1-login');
